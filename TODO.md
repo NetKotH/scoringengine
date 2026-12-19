@@ -1,26 +1,26 @@
 # TODO
 
-Logic errors found during code review, not yet fixed. (#1 and #7 are done on `fix-lease-race`.)
+Logic errors found during code review, not yet fixed. (The original review's #1 and #7 are done on `fix-lease-race`; items here are renumbered 1–5.)
 
 ## Real bugs
 
-### 2. `dhcphandler.go` — dead code after unconditional `return nil`
+### 1. `dhcphandler.go` — dead code after unconditional `return nil`
 
 The `return nil // TODO no dhcp for non victims` in the `dhcp.Request` case makes everything below it unreachable: the IPv4 sanity checks, the `leaseNum` range check, the lease-exists/NAK-on-MAC-mismatch logic, and the non-victim ACK path. All dead. Also `leaseNum > h.leaseRange` should be `>=` — with `leaseRange = 49` and indices 0–48, index 49 passes the check but is out of range. `go vet` flags the unreachable code.
 
-### 4. `containers.go` — container state never goes back down
+### 2. `containers.go` — container state never goes back down
 
 State is set to `StateRunning` when `c.State == "running"` but there's no `else` — a stopped container stays "running" on the scoreboard forever. Same for `LastSeen`: it's never updated for containers, so after 3× `scoreinterval` they fall into the crash path in `checkVictims`.
 
-### 5. `checks.go` — VM crash logic applied to zero-value VMs for containers
+### 3. `checks.go` — VM crash logic applied to zero-value VMs for containers
 
 `checkVictims` calls `victims[i].VM.Poweroff()` / `.Start()` unconditionally, but container victims have a zero-value `vboxmanage.VM` (no name set), so those calls run VBoxManage against an empty VM. There's no `Type == "VM"` check.
 
-### 6. `vm.go` — static IP clobbers the allocation cursor
+### 4. `vm.go` — static IP clobbers the allocation cursor
 
 `freeIP = net.ParseIP(staticIP)` overwrites the persistent `freeIP` cursor with the static IP. The next VM without a static IP then allocates starting *after* that static IP, which can collide with other statically-assigned victims. Also, if `net.ParseIP` returns nil (bad metadata), the next `freeIP[3]++` panics.
 
-### 8. `checks.go` + `routes.go` — score compounds every cycle
+### 5. `checks.go` + `routes.go` — score compounds every cycle
 
 Every `checkVictims` pass (default: every minute) appends a *new* `EventPlantFlag` for as long as a team's flag is up, and `handleRoot` scores `+= int(e.Type)` (i.e. +1 per event). So a team holding a target earns 1 point/minute indefinitely, and events are never deduplicated. If one point per capture is intended, check whether an event for (team, victim) already exists before appending.
 
