@@ -17,12 +17,13 @@ type lease struct {
 }
 
 type DHCPHandler struct {
-	ip            net.IP           // Server IP to use
-	options       dhcp.Options     // Options to send to DHCP Clients
-	start         net.IP           // Start of IP range to distribute
-	leaseRange    int              // Number of IPs to distribute (starting from start)
-	leaseDuration time.Duration    // Lease period
-	leases        map[string]lease // Map to keep track of leases
+	ip              net.IP           // Server IP to use
+	options         dhcp.Options     // Options to send to DHCP Clients
+	start           net.IP           // Start of IP range to distribute
+	leaseRange      int              // Number of IPs to distribute (starting from start)
+	leaseDuration   time.Duration    // Lease period
+	leases          map[string]lease // Map to keep track of leases
+	allowNonVictims bool             // Also hand out leases to non-victim clients
 }
 
 func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options dhcp.Options) (d dhcp.Packet) {
@@ -58,6 +59,10 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 			)
 		}
 		/* FIXME */
+		if !h.allowNonVictims {
+			logger.Println("Non-victim Discover ignored (enable with -nonvictims)")
+			return nil
+		}
 		ip := h.findFree(nic)
 		if ip == nil {
 			logger.Println("Failed to find an IP")
@@ -102,7 +107,9 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 			return dhcp.ReplyPacket(p, dhcp.ACK, h.ip, reqIP, h.leaseDuration,
 				h.options.SelectOrderOrAll(options[dhcp.OptionParameterRequestList]))
 		}
-		// Non-victims get no DHCP
+		// Victims take their pre-assigned IP via the fast path above;
+		// everyone else lands in the general lease-range flow below
+		// (only reached when allowNonVictims is set).
 		logger.Println("This is not a victim")
 
 		if len(reqIP) != 4 {

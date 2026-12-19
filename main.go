@@ -6,6 +6,7 @@ package main
 import (
 	"crypto/tls"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -148,6 +149,9 @@ func loadEvents() {
 func main() {
 	logger := log.New(os.Stderr, "[main] ", log.LstdFlags)
 
+	nonVictims := flag.Bool("nonvictims", false, "also issue DHCP leases to non-victim clients")
+	flag.Parse()
+
 	// Handle signals
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
@@ -250,11 +254,12 @@ func main() {
 
 	scoreinterval, err = time.ParseDuration(viper.GetString("scoreinterval"))
 	dhcphandler := &DHCPHandler{
-		ip:            bridgeIP,
-		leaseDuration: scoreinterval,
-		start:         bridgeIP,
-		leaseRange:    49, // TODO figure out how to make this a touch more dynamic.
-		leases:        leases,
+		ip:              bridgeIP,
+		leaseDuration:   scoreinterval,
+		start:           bridgeIP,
+		leaseRange:      49, // TODO figure out how to make this a touch more dynamic.
+		leases:          leases,
+		allowNonVictims: *nonVictims,
 		options: dhcp.Options{
 			dhcp.OptionSubnetMask:       []byte{255, 255, 255, 0},
 			dhcp.OptionDomainNameServer: []byte(bridgeIP), // Presuming Server is also your DNS server

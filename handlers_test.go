@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,14 +15,14 @@ type dnsTestWriter struct {
 	msg *dns.Msg
 }
 
-func (w *dnsTestWriter) LocalAddr() net.Addr        { return &net.UDPAddr{} }
-func (w *dnsTestWriter) RemoteAddr() net.Addr       { return &net.UDPAddr{} }
-func (w *dnsTestWriter) WriteMsg(m *dns.Msg) error  { w.msg = m; return nil }
-func (w *dnsTestWriter) Write([]byte) (int, error)  { return 0, nil }
-func (w *dnsTestWriter) Close() error               { return nil }
-func (w *dnsTestWriter) TsigStatus() error          { return nil }
-func (w *dnsTestWriter) TsigTimersOnly(bool)        {}
-func (w *dnsTestWriter) Hijack()                     {}
+func (w *dnsTestWriter) LocalAddr() net.Addr       { return &net.UDPAddr{} }
+func (w *dnsTestWriter) RemoteAddr() net.Addr      { return &net.UDPAddr{} }
+func (w *dnsTestWriter) WriteMsg(m *dns.Msg) error { w.msg = m; return nil }
+func (w *dnsTestWriter) Write([]byte) (int, error) { return 0, nil }
+func (w *dnsTestWriter) Close() error              { return nil }
+func (w *dnsTestWriter) TsigStatus() error         { return nil }
+func (w *dnsTestWriter) TsigTimersOnly(bool)       {}
+func (w *dnsTestWriter) Hijack()                   {}
 
 func newDNSTestMsg(t *testing.T, name string, qtype uint16) *dns.Msg {
 	t.Helper()
@@ -83,11 +84,12 @@ func newTestDHCPPacket(t *testing.T, mac string) dhcp.Packet {
 
 func newTestDHCPHandler() *DHCPHandler {
 	return &DHCPHandler{
-		ip:            net.ParseIP("10.0.0.1").To4(),
-		start:         net.ParseIP("10.0.0.10").To4(),
-		leaseRange:    10,
-		leaseDuration: time.Hour,
-		leases:        make(map[string]lease),
+		ip:              net.ParseIP("10.0.0.1").To4(),
+		start:           net.ParseIP("10.0.0.10").To4(),
+		leaseRange:      10,
+		leaseDuration:   time.Hour,
+		leases:          make(map[string]lease),
+		allowNonVictims: true,
 		options: dhcp.Options{
 			dhcp.OptionSubnetMask: []byte{255, 255, 255, 0},
 		},
@@ -110,6 +112,23 @@ func TestDHCPDiscoverAssignsFreeIPAndLease(t *testing.T) {
 	}
 	if len(h.leases) != 1 {
 		t.Errorf("got %d leases, want 1", len(h.leases))
+	}
+}
+
+func TestDHCPDiscoverNonVictimWithoutAllowNonVictims(t *testing.T) {
+	victims = make(map[string]*victim)
+	scoreinterval = time.Minute
+	h := newTestDHCPHandler()
+	h.allowNonVictims = false
+
+	p := newTestDHCPPacket(t, "aa:bb:cc:dd:ee:04")
+	resp := h.ServeDHCP(p, dhcp.Discover, dhcp.Options{})
+
+	if resp != nil {
+		t.Errorf("reply = %#v, want nil when allowNonVictims is false", resp)
+	}
+	if len(h.leases) != 0 {
+		t.Errorf("got %d leases, want 0", len(h.leases))
 	}
 }
 
@@ -212,6 +231,34 @@ func TestDHCPRequestNonVictimACKsFreeIP(t *testing.T) {
 	}
 	if l, ok := h.leases["10.0.0.15"]; !ok || l.NIC != "aa:bb:cc:dd:ee:99" {
 		t.Errorf("lease not recorded: %#v", h.leases)
+	}
+}
+
+// Request with the requested-IP option omitted falls back to CIAddr and
+// still gets a lease from the free range.
+func TestDHCPRequestFallsBackToCIAddr(t *testing.T) {
+	victims = make(map[string]*victim)
+	h := newTestDHCPHandler()
+
+	p := dhcp.RequestPacket(dhcp.Request, mustParseMAC(t, "aa:bb:cc:dd:ee:05"),
+		net.ParseIP("10.0.0.15").To4(), []byte{1, 2, 3, 4}, false, nil)
+	opts := dhcp.Options{
+		dhcp.OptionParameterRequestList: []byte{1},
+	}
+	resp := h.ServeDHCP(p, dhcp.Request, opts)
+
+	if resp == nil {
+		t.Fatal("nil reply to Request")
+	}
+	if got := resp.YIAddr().String(); got != "10.0.0.15" {
+		t.Errorf("acked IP = %s, want 10.0.0.15", got)
+	}
+	l, ok := h.leases["10.0.0.15"]
+	if !ok {
+		t.Fatalf("no lease recorded for 10.0.0.15, leases = %#v", h.leases)
+	}
+	if !strings.EqualFold(l.NIC, "aa:bb:cc:dd:ee:05") {
+		t.Errorf("lease NIC = %s, want aa:bb:cc:dd:ee:05", l.NIC)
 	}
 }
 
