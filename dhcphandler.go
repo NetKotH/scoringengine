@@ -145,10 +145,15 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 			h.options.SelectOrderOrAll(options[dhcp.OptionParameterRequestList]))
 
 	case dhcp.Release, dhcp.Decline:
-		nic := p.CHAddr().String()
-		logger.Printf("Release or Decline from %s", nic)
-		if _, ok := h.leases[nic]; ok {
-			delete(h.leases, nic)
+		// Leases are keyed by IP string; the client tells us which IP it is
+		// releasing via the Requested Address (or Client IP for Release).
+		reqIP := net.IP(options[dhcp.OptionRequestedIPAddress])
+		if reqIP == nil {
+			reqIP = net.IP(p.CIAddr())
+		}
+		logger.Printf("Release or Decline from %s of %s", p.CHAddr().String(), reqIP)
+		if reqIP != nil {
+			delete(h.leases, reqIP.String())
 		}
 	default:
 		logger.Println("default")
