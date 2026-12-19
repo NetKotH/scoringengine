@@ -101,6 +101,7 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 			return dhcp.ReplyPacket(p, dhcp.ACK, h.ip, reqIP, h.leaseDuration,
 				h.options.SelectOrderOrAll(options[dhcp.OptionParameterRequestList]))
 		}
+		return nil // TODO no dhcp for non victims
 		logger.Println("This is not a victim")
 
 		if len(reqIP) != 4 {
