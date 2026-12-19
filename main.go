@@ -241,7 +241,7 @@ func main() {
 			return
 		}
 
-		fmt.Fprint(w, string(jsonString))
+		fmt.Fprintf(w, "%s", jsonString)
 	})
 	srv := &http.Server{
 		Addr:           ":80",

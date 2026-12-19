@@ -21,6 +21,10 @@ package: clean
 test: scoringengine
 	./scoringengine
 
+.PHONY: unit
+unit:
+	go test -v .
+
 test-watch: scoringengine
 	while true; do \
 		./scoringengine || true; \
