@@ -175,9 +175,7 @@ func main() {
 	l, _ := apachelog.New(`%h %l %u %t "%r" %>s %b "%{Referer}i" "%{User-agent}i" "%v"`)
 
 	// Setup a custom mux for timing
-	muxs := http.NewServeMux()
-	// Setup routes
-	muxs.HandleFunc("/", handleRoot)
+	muxs := newHotspotMux(handleRoot)
 	// Setup an actual https server
 	srvs := &http.Server{
 		Addr:           ":443",
@@ -223,8 +221,7 @@ func main() {
 	logger.Printf("bridgeIP: %s\n", bridgeIP)
 
 	leases := make(map[string]lease)
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", handleRootRedirect)
+	mux := newHotspotMux(handleRootRedirect)
 	mux.HandleFunc("/debug", func(w http.ResponseWriter, r *http.Request) {
 		victimsMu.Lock()
 		victimsCopy := make(map[string]*victim, len(victims))

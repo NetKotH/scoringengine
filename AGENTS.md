@@ -38,6 +38,8 @@ Tests chdir into `t.TempDir()` per test and reset the global state
 
 - `main.go` — wiring: config (viper), servers, check loop, event persistence
 - `routes.go` — HTTPS `/` handler: template selection, scoring table render
+- `hotspot.go` — captive-portal/connectivity routes (NCSI, Chrome/Android,
+  Apple CNA) registered on both the HTTP and HTTPS muxes
 - `default.go` — builtin HTML template (`indexTemplate`)
 - `checks.go` — victim health checks and flag retrieval (`checkTeam`)
 - `vm.go` / `containers.go` — refresh victim lists from VBox / Docker
@@ -54,5 +56,9 @@ Tests chdir into `t.TempDir()` per test and reset the global state
   `scoreinterval` are package-level and initialized in `main()`.
 - `handleRoot` maps `/` to `www/index.html.tmpl` and falls back to the raw
   file server for anything without a template.
+- DNS sends every A query to the bridge, so devices probe for a captive
+  portal; `newHotspotMux` answers those probes (`/nis.txt`,
+  `/generate_204`, `/hotspot-hotspot-list`, etc.) so they show online.
+  Probes take precedence over the scoreboard fallthrough.
 - Scoring counts `int(EventType)` per event, so event types double as point
   values; `EventPlantFlag` = 1.
