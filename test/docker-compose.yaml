@@ -1,0 +1,7 @@
+version: "3"
+
+services:
+  dhclient:
+    build: .
+    network_mode: bridge
+    privileged: true
