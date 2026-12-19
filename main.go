@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,6 +47,10 @@ type victim struct {
 }
 
 var victims map[string]*victim
+
+// victimsMu guards the victims map and Events slice. The DHCP goroutine,
+// the HTTP handlers, and the main check loop all touch this state.
+var victimsMu sync.RWMutex
 
 type templateVars struct {
 	Teams   []TeamScore
@@ -85,7 +90,9 @@ func saveEvents() {
 	logger := log.New(os.Stderr, "[saveEvents] ", log.LstdFlags)
 	eventFile := "events.json"
 
+	victimsMu.Lock()
 	data, err := json.MarshalIndent(Events, "", "  ")
+	victimsMu.Unlock()
 	if err != nil {
 		log.Printf("Failed to marshal events: %v", err)
 		return
@@ -97,7 +104,10 @@ func saveEvents() {
 		return
 	}
 
-	logger.Printf("Saved %d events to %s", len(Events), eventFile)
+	victimsMu.RLock()
+	n := len(Events)
+	victimsMu.RUnlock()
+	logger.Printf("Saved %d events to %s", n, eventFile)
 }
 
 func loadEvents() {
@@ -121,13 +131,18 @@ func loadEvents() {
 		return
 	}
 
-	err = json.Unmarshal(data, &Events)
+	var loadedEvents []*Event
+	err = json.Unmarshal(data, &loadedEvents)
 	if err != nil {
 		logger.Printf("Failed to unmarshal events from events.json: %v", err)
 		return
 	}
 
-	logger.Printf("Loaded %d events from %s", len(Events), eventFile)
+	victimsMu.Lock()
+	Events = loadedEvents
+	victimsMu.Unlock()
+
+	logger.Printf("Loaded %d events from %s", len(loadedEvents), eventFile)
 }
 
 func main() {
@@ -176,8 +191,11 @@ func main() {
 
 	// Figure out the ip of the bridge interface
 	iface, err := net.InterfaceByName(viper.GetString("bridge"))
+	if err != nil {
+		logger.Print("Perhaps the bridge address doesn't exist?")
+		panic(err)
+	}
 	addrs, err := iface.Addrs()
-	// handle err
 	if err != nil {
 		logger.Print("Perhaps the bridge address doesn't exist?")
 		panic(err)
@@ -200,7 +218,7 @@ func main() {
 	bridgeIP = bridgeIP.To4()
 	// If the bridge IP is unset
 	if bridgeIP.Equal(net.IPv4zero) || bridgeIP == nil {
-		logger.Fatalf("No IP found on bridge interface %s\n", iface)
+		logger.Fatalf("No IP found on bridge interface %s\n", iface.Name)
 	}
 	logger.Printf("bridgeIP: %s\n", bridgeIP)
 
@@ -208,16 +226,22 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", handleRootRedirect)
 	mux.HandleFunc("/debug", func(w http.ResponseWriter, r *http.Request) {
+		victimsMu.Lock()
+		victimsCopy := make(map[string]*victim, len(victims))
+		for k, v := range victims {
+			victimsCopy[k] = v
+		}
+		victimsMu.Unlock()
 		jsonString, err := json.MarshalIndent(map[string]interface{}{
 			"leases":  leases,
-			"victims": victims,
+			"victims": victimsCopy,
 		}, "", "    ")
 		if err != nil {
 			fmt.Println("Error:", err)
 			return
 		}
 
-		fmt.Fprintf(w, string(jsonString))
+		fmt.Fprint(w, string(jsonString))
 	})
 	srv := &http.Server{
 		Addr:           ":80",
@@ -253,8 +277,7 @@ func main() {
 			logger.Fatalf("setcap cap_net_bind_service,cap_net_raw+ep %s\n", os.Args[0])
 		}
 		//done <- true
-		err = dhcp.Serve(connection, dhcphandler)
-		if err != nil {
+		if err := dhcp.Serve(connection, dhcphandler); err != nil {
 			logger.Fatalf("Error with DHCP Server: %s\n", err)
 		}
 	}()
@@ -264,8 +287,7 @@ func main() {
 	go func() {
 		logger.Println("Starting http service")
 		// Start the server
-		err = srv.ListenAndServe()
-		if err != nil {
+		if err := srv.ListenAndServe(); err != nil {
 			logger.Fatalf("Error starting server: %s\n", err)
 		}
 		os.Exit(1)
@@ -275,8 +297,7 @@ func main() {
 	go func() {
 		logger.Println("Starting https service")
 		// Start the server
-		err = srvs.ListenAndServeTLS("", "")
-		if err != nil {
+		if err := srvs.ListenAndServeTLS("", ""); err != nil {
 			logger.Fatalf("Error starting server: %s\n", err)
 		}
 		os.Exit(1)

@@ -36,48 +36,75 @@ func checkTeam(ip net.IP) (string, error) {
 }
 
 func checkVictims() {
+	// Snapshot the victim list under the lock; slow HTTP checks and VM
+	// power operations run outside it.
+	victimsMu.RLock()
+	snapshot := make(map[string]*victim, len(victims))
+	for i, v := range victims {
+		cp := *v
+		snapshot[i] = &cp
+	}
+	victimsMu.RUnlock()
+
 	// check victims
-	for i := range victims {
-		logger := log.New(os.Stderr, "["+victims[i].Name+"] ", log.LstdFlags)
-		if victims[i].State == StateCrashed {
+	for i := range snapshot {
+		logger := log.New(os.Stderr, "["+snapshot[i].Name+"] ", log.LstdFlags)
+		if snapshot[i].State == StateCrashed {
 			// Start the VM if it has crashed
-			victims[i].State = StateOffline
-			victims[i].VM.Start()
+			snapshot[i].State = StateOffline
+			snapshot[i].VM.Start()
+			victimsMu.Lock()
+			*victims[i] = *snapshot[i]
+			victimsMu.Unlock()
 			continue
 		}
 
 		// If the victim is a VM that hasn't checked in in a while,
-		//logger.Printf("Last seen: %s\n", victims[i].LastSeen)
-		if victims[i].LastSeen.Add(scoreinterval * 3).Before(time.Now()) {
-			logger.Printf("Last seen: %s\n", victims[i].LastSeen)
+		//logger.Printf("Last seen: %s\n", snapshot[i].LastSeen)
+		if snapshot[i].LastSeen.Add(scoreinterval * 3).Before(time.Now()) {
+			logger.Printf("Last seen: %s\n", snapshot[i].LastSeen)
 			// Mark it as crashed and reset it
-			if victims[i].State == StateRunning {
+			if snapshot[i].State == StateRunning {
 				logger.Println("Marking as crashed")
-				victims[i].State = StateCrashed
-				victims[i].VM.Poweroff()
+				snapshot[i].State = StateCrashed
+				snapshot[i].VM.Poweroff()
+				victimsMu.Lock()
+				*victims[i] = *snapshot[i]
+				victimsMu.Unlock()
 				continue
 			}
 		}
 
-		team, err := checkTeam(victims[i].IP)
+		team, err := checkTeam(snapshot[i].IP)
 		if err != nil {
-			victims[i].State = StateOffline
+			snapshot[i].State = StateOffline
 			logger.Printf("Error checking: %s\n", err)
+			victimsMu.Lock()
+			*victims[i] = *snapshot[i]
+			victimsMu.Unlock()
 			continue
 		}
-		victims[i].State = StateRunning
+		snapshot[i].State = StateRunning
 		if team == "" {
-			victims[i].Controller = "<none>"
+			snapshot[i].Controller = "<none>"
 			logger.Printf("uncontrolled\n")
+			victimsMu.Lock()
+			*victims[i] = *snapshot[i]
+			victimsMu.Unlock()
 			continue
 		}
-		victims[i].Controller = team
+		snapshot[i].Controller = team
+		victimsMu.Lock()
+		if cur, ok := victims[i]; ok {
+			*cur = *snapshot[i]
+		}
 		Events = append(Events, &Event{
 			Team:   team,
 			Type:   EventPlantFlag,
 			Victim: i,
 			When:   time.Now(),
 		})
+		victimsMu.Unlock()
 		logger.Printf("controlled by %s\n", team)
 	}
 }

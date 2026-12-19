@@ -104,6 +104,7 @@ func refreshVMs() {
 		if needGroup && vmRaw.Group != "NetKotH" {
 			continue
 		}
+		victimsMu.Lock()
 		if victims[mac] == nil {
 			log.Printf("Adding victim: %#v\n", vmRaw)
 			if staticIP, ok := vmRaw.Meta["ip"]; ok {
@@ -149,6 +150,7 @@ func refreshVMs() {
 			}
 		}
 		victims[mac].VM = vmRaw
+		victimsMu.Unlock()
 		/*
 			if vmRaw.Power == "on" {
 				victims[vmRaw.MAC].State = StateRunning

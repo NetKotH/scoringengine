@@ -23,6 +23,7 @@ func refreshContainers() {
 	}
 	for _, c := range victimContainers {
 		log.Printf("Found container: %s\n", c.Names[0])
+		victimsMu.Lock()
 		if victims[c.ID] == nil {
 			victims[c.ID] = &victim{
 				Controller: "<none>",
@@ -36,6 +37,7 @@ func refreshContainers() {
 		if c.State == "running" {
 			victims[c.ID].State = StateRunning
 		}
+		victimsMu.Unlock()
 	}
 
 }

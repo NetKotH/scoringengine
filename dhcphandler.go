@@ -30,6 +30,7 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 	logger := log.New(os.Stderr, "[dhcp] ["+nic+"] ", log.LstdFlags)
 	var vip *net.IP
 	// Update victim table
+	victimsMu.Lock()
 	for id, VM := range victims {
 		if VM.Mac == nic {
 			vip = &VM.IP
@@ -39,6 +40,9 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 			}
 			break
 		}
+	}
+	victimsMu.Unlock()
+	if vip == nil {
 		vip = nil
 	}
 
@@ -165,7 +169,9 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 func (h *DHCPHandler) findFree(mac string) *net.IP {
 	logger := log.New(os.Stderr, "[dhcp] ", log.LstdFlags)
 	ip := dhcp.IPAdd(h.start, h.leaseRange)
+	victimsMu.RLock()
 	startip := dhcp.IPAdd(h.start, len(victims))
+	victimsMu.RUnlock()
 	logger.Printf("topip: %s startip: %s", ip, startip)
 	logger.Printf("leases:\n")
 	now := time.Now()

@@ -35,7 +35,7 @@ func handleRoot(w http.ResponseWriter, r *http.Request) {
 	if os.IsNotExist(err) && filepath == "/index.html" {
 		err = os.Mkdir(wwwroot, 0755)
 		if err != nil {
-			logger.Println("Couldn't create www root: %s. Using builtin template.", wwwroot)
+			logger.Printf("Couldn't create www root: %s. Using builtin template.", wwwroot)
 		} else {
 			logger.Println("Writing out template file")
 			ioutil.WriteFile(templatePath, []byte(indexTemplate), 0644)
@@ -58,9 +58,15 @@ func handleRoot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Content-Type", "text/html")
 
 	teams := make(map[string]int)
+	victimsMu.RLock()
 	for _, e := range Events {
 		teams[e.Team] += int(e.Type)
 	}
+	var v []victim
+	for _, VM := range victims {
+		v = append(v, *VM)
+	}
+	victimsMu.RUnlock()
 	var teamsSorted []TeamScore
 	for t, v := range teams {
 		teamsSorted = append(teamsSorted, TeamScore{
@@ -70,10 +76,6 @@ func handleRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Sort(ByScore(teamsSorted))
 
-	var v []victim
-	for _, VM := range victims {
-		v = append(v, *VM)
-	}
 	for i := range v {
 		v[i].LastSeenRel = time.Now().Sub(v[i].LastSeen).Round(time.Second)
 	}
