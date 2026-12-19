@@ -42,9 +42,6 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 		}
 	}
 	victimsMu.Unlock()
-	if vip == nil {
-		vip = nil
-	}
 
 	switch msgType {
 
@@ -119,9 +116,14 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 			return nil
 		}
 		logger.Printf("Reasonable IP request for %s\n", reqIP)
-		leaseNum := dhcp.IPRange(h.start, reqIP) - 1
-		logger.Printf("leaseNum: %#v\n", leaseNum)
-		if leaseNum < 0 || leaseNum > h.leaseRange {
+		// The distributable range is h.start .. h.start+leaseRange inclusive.
+		if !dhcp.IPInRange(h.start, dhcp.IPAdd(h.start, h.leaseRange), reqIP) {
+			logger.Printf("IP %s outside lease range\n", reqIP)
+			return nil
+		}
+		// Don't hand a non-victim an IP that belongs to a victim.
+		if takenByVictim(reqIP, nic) {
+			logger.Printf("IP %s belongs to a victim\n", reqIP)
 			return nil
 		}
 		l, exists := h.leases[reqIP.String()]
@@ -166,32 +168,50 @@ func (h *DHCPHandler) ServeDHCP(p dhcp.Packet, msgType dhcp.MessageType, options
 	return nil
 }
 
+// takenByVictim reports whether ip is assigned to a victim (other than the
+// one identified by excludeMac, which may be given in any case).
+func takenByVictim(ip net.IP, excludeMac string) bool {
+	victimsMu.RLock()
+	defer victimsMu.RUnlock()
+	for _, v := range victims {
+		if v.IP == nil || !v.IP.Equal(ip) {
+			continue
+		}
+		if excludeMac != "" && strings.EqualFold(v.Mac, excludeMac) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func (h *DHCPHandler) findFree(mac string) *net.IP {
 	logger := log.New(os.Stderr, "[dhcp] ", log.LstdFlags)
-	ip := dhcp.IPAdd(h.start, h.leaseRange)
-	victimsMu.RLock()
-	startip := dhcp.IPAdd(h.start, len(victims))
-	victimsMu.RUnlock()
-	logger.Printf("topip: %s startip: %s", ip, startip)
-	logger.Printf("leases:\n")
+	// Clean out expired leases first so they don't block allocation.
 	now := time.Now()
-	// First clean out any expired leases
-	for nic, l := range h.leases {
-		logger.Printf("%s: %#v\n", nic, l)
-		// Expired leases
+	for ip, l := range h.leases {
 		if l.Expiry.Before(now) {
-			delete(h.leases, nic)
+			delete(h.leases, ip)
 		}
 	}
-	// Next check the arp table for this IP
+	// If the ARP table already has an address for this MAC, offer it back —
+	// but only if no victim owns that address.
 	for n, m := range arp.Table() {
-		// If we already have an entry in the arp table for the ip, return that
-		if strings.ToLower(m) == strings.ToLower(mac) {
-			newip := net.ParseIP(n)
+		if strings.ToLower(m) != strings.ToLower(mac) {
+			continue
+		}
+		newip := net.ParseIP(n)
+		if newip == nil {
+			continue
+		}
+		if !takenByVictim(newip, mac) {
 			return &newip
 		}
 	}
-	for ; ip[3] > startip[3]; ip[3]-- {
+	// Otherwise allocate downward from the top of the lease range, skipping
+	// IPs held by leases or victims.
+	ip := dhcp.IPAdd(h.start, h.leaseRange)
+	for ; ip[3] >= h.start[3]; ip[3]-- {
 	top:
 		for i := range h.leases {
 			if i == ip.String() {
@@ -199,8 +219,14 @@ func (h *DHCPHandler) findFree(mac string) *net.IP {
 				goto top
 			}
 		}
-		logger.Printf("Offering %s\n", &ip)
-		return &ip
+		if takenByVictim(ip, mac) {
+			ip[3]--
+			goto top
+		}
+		logger.Printf("Offering %s\n", ip.String())
+		out := make(net.IP, len(ip))
+		copy(out, ip)
+		return &out
 	}
 	logger.Println("Out of IPs!")
 	return nil

@@ -150,6 +150,80 @@ func TestDHCPRequestForOtherServerIgnored(t *testing.T) {
 	}
 }
 
+// Regression: non-victims used to be offered IPs that victims already owned
+// (the ".51 collision"), because findFree only skipped leases, never victims.
+func TestFindFreeSkipsVictimIPs(t *testing.T) {
+	victims = make(map[string]*victim)
+	victims["aa:bb:cc:dd:ee:10"] = &victim{
+		Mac: "AA:BB:CC:DD:EE:10",
+		IP:  net.ParseIP("10.0.0.20").To4(),
+	}
+	victims["aa:bb:cc:dd:ee:11"] = &victim{
+		Mac: "AA:BB:CC:DD:EE:11",
+		IP:  net.ParseIP("10.0.0.19").To4(),
+	}
+	h := newTestDHCPHandler() // start 10.0.0.10, leaseRange 10 -> top is 10.0.0.20
+
+	got := h.findFree("aa:bb:cc:dd:ee:99")
+	if got == nil {
+		t.Fatal("findFree returned nil")
+	}
+	if got.String() != "10.0.0.18" {
+		t.Errorf("findFree offered %s, want 10.0.0.18 (skipping victim IPs .19 and .20)", got)
+	}
+}
+
+// A non-victim Request for an IP a victim owns must not be ACKed.
+func TestDHCPRequestNonVictimRejectsVictimIP(t *testing.T) {
+	victims = make(map[string]*victim)
+	victims["aa:bb:cc:dd:ee:10"] = &victim{
+		Mac: "AA:BB:CC:DD:EE:10",
+		IP:  net.ParseIP("10.0.0.20").To4(),
+	}
+	h := newTestDHCPHandler()
+
+	p := dhcp.RequestPacket(dhcp.Request, mustParseMAC(t, "aa:bb:cc:dd:ee:99"),
+		net.IPv4zero, []byte{1, 2, 3, 4}, false,
+		[]dhcp.Option{
+			{Code: dhcp.OptionRequestedIPAddress, Value: []byte{10, 0, 0, 20}},
+		})
+	resp := h.ServeDHCP(p, dhcp.Request, p.ParseOptions())
+	if resp != nil {
+		t.Errorf("reply = %#v, want nil when the IP belongs to a victim", resp)
+	}
+}
+
+// A non-victim Request inside the lease range but not owned by any victim is ACKed.
+func TestDHCPRequestNonVictimACKsFreeIP(t *testing.T) {
+	victims = make(map[string]*victim)
+	h := newTestDHCPHandler()
+
+	p := dhcp.RequestPacket(dhcp.Request, mustParseMAC(t, "aa:bb:cc:dd:ee:99"),
+		net.IPv4zero, []byte{1, 2, 3, 4}, false,
+		[]dhcp.Option{
+			{Code: dhcp.OptionRequestedIPAddress, Value: []byte{10, 0, 0, 15}},
+		})
+	resp := h.ServeDHCP(p, dhcp.Request, p.ParseOptions())
+	if resp == nil {
+		t.Fatal("nil reply for a free in-range IP")
+	}
+	if resp.YIAddr().String() != "10.0.0.15" {
+		t.Errorf("ACKed IP = %s, want 10.0.0.15", resp.YIAddr())
+	}
+	if l, ok := h.leases["10.0.0.15"]; !ok || l.NIC != "aa:bb:cc:dd:ee:99" {
+		t.Errorf("lease not recorded: %#v", h.leases)
+	}
+}
+
+func mustParseMAC(t *testing.T, s string) net.HardwareAddr {
+	t.Helper()
+	hw, err := net.ParseMAC(s)
+	if err != nil {
+		t.Fatalf("bad MAC %q: %v", s, err)
+	}
+	return hw
+}
+
 func TestSetupTLSFromGeneratedCerts(t *testing.T) {
 	cfg := setupTLS()
 	if cfg == nil {
