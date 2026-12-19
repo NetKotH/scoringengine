@@ -26,11 +26,11 @@ Every `checkVictims` pass (default: every minute) appends a *new* `EventPlantFla
 
 ## Smaller issues
 
-- `vm.go` — `mac := vmRaw.MAC[nicID-1]` panics if `netkoth.nic` is larger than the VM's NIC count (no bounds check).
-- `vm.go` — `freeIP[3]++` has no wraparound; after 255 it overflows to 0 and can re-offer the bridge IP itself.
-- `byip.go` — sorts IPs as strings, so `10.0.0.10` sorts before `10.0.0.2`. Use `bytes.Compare` on the 4-byte form for numeric order.
-- `checks.go` — `http.Get` uses the default transport with no timeout; one hung victim blocks the entire check loop (and therefore all scoring and event saving).
-- `dnshandler.go` — `r.Question[0]` panics on a query with no questions; also only `TypeA` gets an answer — AAAA queries get an empty, non-authoritative reply.
-- `routes.go` — `templateFile` is never closed (leaks a fd per request) and the `ioutil.ReadAll` error is dropped before `Parse`.
-- `main.go` — `time.ParseDuration` error unchecked; a bad `scoreinterval` in config yields `0` and a busy-loop in the check loop.
-- `vm.go` — `if vm.VM.Snapshots == nil` checks the snapshot list captured *before* `MakeSnapshot`, and the `dirty` branch deletes/recreates "Fresh" every cycle whenever `Nic`/`Bridge` metadata doesn't stick — worth verifying `Modify` actually persists, or this loops on restore+modify forever.
+1. `vm.go` — `mac := vmRaw.MAC[nicID-1]` panics if `netkoth.nic` is larger than the VM's NIC count (no bounds check).
+2. `vm.go` — `freeIP[3]++` has no wraparound; after 255 it overflows to 0 and can re-offer the bridge IP itself.
+3. `byip.go` — sorts IPs as strings, so `10.0.0.10` sorts before `10.0.0.2`. Use `bytes.Compare` on the 4-byte form for numeric order.
+4. `checks.go` — `http.Get` uses the default transport with no timeout; one hung victim blocks the entire check loop (and therefore all scoring and event saving).
+5. `dnshandler.go` — `r.Question[0]` panics on a query with no questions; also only `TypeA` gets an answer — AAAA queries get an empty, non-authoritative reply.
+6. `routes.go` — `templateFile` is never closed (leaks a fd per request) and the `ioutil.ReadAll` error is dropped before `Parse`.
+7. `main.go` — `time.ParseDuration` error unchecked; a bad `scoreinterval` in config yields `0` and a busy-loop in the check loop.
+8. `vm.go` — `if vm.VM.Snapshots == nil` checks the snapshot list captured *before* `MakeSnapshot`, and the `dirty` branch deletes/recreates "Fresh" every cycle whenever `Nic`/`Bridge` metadata doesn't stick — worth verifying `Modify` actually persists, or this loops on restore+modify forever.
